@@ -38,6 +38,10 @@ let historial = [];        // los entrenamientos ya terminados
 let cargado = false;       // se pone en true cuando ya hablamos con Firebase
 let ejercicioGrafica = "";  // el ejercicio que elegí para ver en la gráfica
 
+// Ajustes de la gráfica (los podés cambiar):
+const KG_POR_REP = 2.5;      // cada 5 kg de más = 2 reps menos, o sea 1 rep vale 2,5 kg
+const REPS_REFERENCIA = 10;  // la gráfica muestra "el peso equivalente a 10 reps"
+
 
 // ---------- 3) CARGAR DATOS AL ABRIR LA PÁGINA ----------
 
@@ -100,8 +104,8 @@ function agregarEjercicio() {
   const nombre = campo.value.trim();
   if (nombre === "") return;   // si está vacío, no hago nada
   entrenoActual.ejercicios.push({
-    nombre: nombre,
-    series: [ { kg: "", reps: "", hecha: false } ]
+    nombre: nombreUnificado(nombre),   // si ya lo escribiste antes, usa la misma forma
+    series: [ { kg: "", reps: "", rir: "", hecha: false } ]
   });
   guardarActual();
   dibujar();
@@ -119,6 +123,7 @@ function agregarSerie(i) {
   series.push({
     kg: ultima ? ultima.kg : "",      // copio kg y reps de la anterior
     reps: ultima ? ultima.reps : "",
+    rir: "",                          // el RIR cambia en cada serie: lo dejo vacío
     hecha: false
   });
   guardarActual();
@@ -232,7 +237,9 @@ function htmlInicio() {
       const textos = [];
       for (let j = 0; j < ej.series.length; j++) {
         const s = ej.series[j];
-        textos.push((s.kg || 0) + "×" + (s.reps || 0));   // por ejemplo 80×8
+        let texto = (s.kg || 0) + "×" + (s.reps || 0);       // por ejemplo 80×8
+        if (s.rir !== undefined && s.rir !== "") texto += " (RIR " + s.rir + ")";
+        textos.push(texto);
       }
       html += `<p><b>${limpiar(ej.nombre)}</b><br><span class="gris">${textos.join(" · ")}</span></p>`;
     }
@@ -265,6 +272,8 @@ function htmlEntrenoActual() {
                         value="${limpiar(s.kg)}" onchange="cambiarDato(${i}, ${j}, 'kg', this.value)">
                  <input type="number" inputmode="numeric" placeholder="reps"
                         value="${limpiar(s.reps)}" onchange="cambiarDato(${i}, ${j}, 'reps', this.value)">
+                 <input type="number" inputmode="numeric" placeholder="RIR" min="0" max="10"
+                        value="${limpiar(s.rir == null ? "" : s.rir)}" onchange="cambiarDato(${i}, ${j}, 'rir', this.value)">
                  <button onclick="marcarSerie(${i}, ${j})">✓</button>
                </div>`;
     }
@@ -274,8 +283,15 @@ function htmlEntrenoActual() {
   }
 
   // Agregar un ejercicio nuevo
+  // Lista de ejercicios que ya usaste, para que el teléfono te los sugiera al escribir
+  let opciones = "";
+  const conocidos = listaEjercicios();
+  for (let i = 0; i < conocidos.length; i++) {
+    opciones += `<option value="${limpiar(conocidos[i].nombre)}">`;
+  }
   html += `<div class="tarjeta">
-             <input id="nuevoEjercicio" placeholder="Nombre del ejercicio (ej: Press banca)">
+             <input id="nuevoEjercicio" list="ejerciciosConocidos" placeholder="Nombre del ejercicio (ej: Press banca)">
+             <datalist id="ejerciciosConocidos">${opciones}</datalist>
              <button class="ancho" onclick="agregarEjercicio()">+ Agregar ejercicio</button>
            </div>`;
 
@@ -286,46 +302,91 @@ function htmlEntrenoActual() {
 
 
 // ---------- 6) GRÁFICA DE PROGRESO ----------
-// Muestra, para el ejercicio que elijas, cómo evolucionó tu mejor serie
-// en cada entrenamiento. La gráfica es un dibujo SVG armado a mano:
-// no usamos ninguna librería.
+// Para el ejercicio que elijas, muestra cómo evolucionó tu mejor serie de cada entreno.
+//
+// Problema: 90 kg × 4 reps y 80 kg × 10 reps no se pueden comparar a ojo.
+// Solución: pasamos cada serie a "kg equivalentes a 10 reps" con esta regla:
+//   - cada 5 kg de más = 2 reps menos (1 rep vale 2,5 kg)
+//   - las reps que cuentan son: reps hechas + RIR (las que te sobraban)
+// Ejemplos:  80 kg × 10 reps (RIR 0) = 80 kg equivalentes
+//            75 kg × 12 reps (RIR 0) = 80 kg equivalentes
+//            90 kg × 4 reps (RIR 1)  = 77,5 kg equivalentes
+// Los ajustes KG_POR_REP y REPS_REFERENCIA están arriba, en la parte 2.
+
+// Convierte un nombre en una "clave" para compararlo: todo en minúscula, sin tildes
+// y sin espacios de más. "Press  Banca " y "press banca" dan la misma clave.
+function clave(nombre) {
+  return String(nombre)
+    .toLowerCase()
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")   // saca las tildes
+    .replace(/\s+/g, " ")                               // varios espacios -> uno solo
+    .trim();
+}
+
+// Si ya hiciste ese ejercicio antes (aunque lo hayas escrito distinto),
+// devuelve el nombre tal como lo guardaste. Si es nuevo, le pone la primera letra en mayúscula.
+function nombreUnificado(nombre) {
+  const c = clave(nombre);
+  for (let i = 0; i < historial.length; i++) {
+    for (let k = 0; k < historial[i].ejercicios.length; k++) {
+      if (clave(historial[i].ejercicios[k].nombre) === c) return historial[i].ejercicios[k].nombre;
+    }
+  }
+  return nombre.charAt(0).toUpperCase() + nombre.slice(1);
+}
 
 // Se llama cuando elijo otro ejercicio en el menú desplegable.
-function cambiarEjercicio(nombre) {
-  ejercicioGrafica = nombre;
+function cambiarEjercicio(c) {
+  ejercicioGrafica = c;
   dibujar();
 }
 
-// Lista de todos los ejercicios que hiciste alguna vez (sin repetir, ordenados).
+// Lista de ejercicios sin repetir: [{ clave: "press banca", nombre: "Press banca" }, ...]
+// Como el historial va del más nuevo al más viejo, el nombre es como lo escribiste la última vez.
 function listaEjercicios() {
-  const nombres = [];
+  const lista = [];
+  const vistas = [];
   historial.forEach(function (entreno) {
     entreno.ejercicios.forEach(function (ej) {
-      if (nombres.indexOf(ej.nombre) === -1) nombres.push(ej.nombre);
+      const c = clave(ej.nombre);
+      if (vistas.indexOf(c) === -1) {
+        vistas.push(c);
+        lista.push({ clave: c, nombre: ej.nombre });
+      }
     });
   });
-  nombres.sort();
-  return nombres;
+  lista.sort(function (a, b) { return a.nombre.localeCompare(b.nombre, "es"); });
+  return lista;
 }
 
-// Para un ejercicio devuelve un "punto" por entrenamiento:
-// la fecha, el kg más alto y las reps más altas de ese día.
-function puntosDe(nombre) {
+// Kg equivalentes a REPS_REFERENCIA repeticiones (reps ya incluye el RIR).
+function equivalente(kg, reps) {
+  return kg + (reps - REPS_REFERENCIA) * KG_POR_REP;
+}
+
+// Para un ejercicio devuelve un "punto" por entrenamiento: la fecha y la mejor serie de ese día.
+function puntosDe(c) {
   const puntos = [];
   // El historial está del más nuevo al más viejo: lo recorremos al revés.
   for (let i = historial.length - 1; i >= 0; i--) {
     const entreno = historial[i];
-    for (let k = 0; k < entreno.ejercicios.length; k++) {
-      const ej = entreno.ejercicios[k];
-      if (ej.nombre !== nombre) continue;
-      let maxKg = 0;
-      let maxReps = 0;
+    let hay = false;
+    let mejorEq = -Infinity;
+    let maxKg = 0;
+    let maxReps = 0;
+    entreno.ejercicios.forEach(function (ej) {
+      if (clave(ej.nombre) !== c) return;   // otro ejercicio: lo salteo
+      hay = true;
       ej.series.forEach(function (s) {
-        maxKg = Math.max(maxKg, Number(s.kg) || 0);
-        maxReps = Math.max(maxReps, Number(s.reps) || 0);
+        const kg = Number(s.kg) || 0;
+        const reps = (Number(s.reps) || 0) + (Number(s.rir) || 0);   // reps + RIR
+        if (reps === 0) return;                                      // serie vacía
+        mejorEq = Math.max(mejorEq, equivalente(kg, reps));
+        maxKg = Math.max(maxKg, kg);
+        maxReps = Math.max(maxReps, reps);
       });
-      puntos.push({ fecha: entreno.fin, kg: maxKg, reps: maxReps });
-    }
+    });
+    if (hay && maxReps > 0) puntos.push({ fecha: entreno.fin, eq: mejorEq, kg: maxKg, reps: maxReps });
   }
   return puntos;
 }
@@ -335,16 +396,16 @@ function fechaCorta(milisegundos) {
 }
 
 function htmlGrafica() {
-  const nombres = listaEjercicios();
-  if (nombres.length === 0) return "";   // sin historial no hay nada que graficar
-  if (nombres.indexOf(ejercicioGrafica) === -1) ejercicioGrafica = nombres[0];
+  const lista = listaEjercicios();
+  if (lista.length === 0) return "";   // sin historial no hay nada que graficar
+  if (!lista.some(function (x) { return x.clave === ejercicioGrafica; })) ejercicioGrafica = lista[0].clave;
 
   // Menú desplegable para elegir el ejercicio
   let html = `<h2>Progreso</h2><div class="tarjeta">`;
   html += `<select onchange="cambiarEjercicio(this.value)">`;
-  for (let i = 0; i < nombres.length; i++) {
-    const elegido = nombres[i] === ejercicioGrafica ? "selected" : "";
-    html += `<option value="${limpiar(nombres[i])}" ${elegido}>${limpiar(nombres[i])}</option>`;
+  for (let i = 0; i < lista.length; i++) {
+    const elegido = lista[i].clave === ejercicioGrafica ? "selected" : "";
+    html += `<option value="${limpiar(lista[i].clave)}" ${elegido}>${limpiar(lista[i].nombre)}</option>`;
   }
   html += `</select>`;
 
@@ -354,10 +415,10 @@ function htmlGrafica() {
     return html;
   }
 
-  // Si el ejercicio no usa peso (ej: dominadas) graficamos las repeticiones.
+  // Si el ejercicio no usa peso (ej: dominadas) graficamos las repeticiones (reps + RIR).
   const usaPeso = puntos.some(function (p) { return p.kg > 0; });
   const unidad = usaPeso ? "kg" : "reps";
-  const valores = puntos.map(function (p) { return usaPeso ? p.kg : p.reps; });
+  const valores = puntos.map(function (p) { return Math.round((usaPeso ? p.eq : p.reps) * 10) / 10; });
 
   // Medidas del dibujo (en "unidades SVG", después se estira al ancho de la tarjeta)
   const ancho = 360, alto = 180, izq = 36, der = 12, arriba = 12, abajo = 26;
@@ -408,10 +469,15 @@ function htmlGrafica() {
   const mejor = Math.max(...valores);
   const dif = Math.round((ultimo - primero) * 10) / 10;
 
-  html += `<p class="gris">${usaPeso ? "Peso máximo" : "Repeticiones máximas"} de cada entrenamiento</p>`;
+  html += usaPeso
+    ? `<p class="gris">Peso equivalente a ${REPS_REFERENCIA} reps (mejor serie de cada entreno)</p>`
+    : `<p class="gris">Repeticiones máximas (reps + RIR) de cada entreno</p>`;
   html += svg;
   html += `<p class="gris">Primero: ${primero} ${unidad} → Último: ${ultimo} ${unidad} (${dif >= 0 ? "+" : ""}${dif} ${unidad})<br>
            Mejor marca: ${mejor} ${unidad}</p>`;
+  if (usaPeso) {
+    html += `<p class="gris">Cálculo: cada ${KG_POR_REP * 2} kg de más = 2 reps menos, contando reps + RIR.</p>`;
+  }
   html += `</div>`;
   return html;
 }
