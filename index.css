@@ -72,3 +72,21 @@ input.nombre { text-align: left; font-weight: bold; margin-bottom: 12px; }
 .serie button { height: 44px; padding: 0; }
 .serie.hecha input { opacity: 0.5; }
 .serie.hecha button { background: var(--verde); color: white; }
+
+/* Menú desplegable para elegir el ejercicio de la gráfica */
+select {
+  font-size: 17px;
+  width: 100%;
+  padding: 11px;
+  border: 1px solid var(--linea);
+  border-radius: 10px;
+  background: var(--fondo);
+  color: var(--texto);
+}
+
+/* Gráfica de progreso */
+.grafica { width: 100%; height: auto; display: block; }
+.grafica line { stroke: var(--linea); stroke-width: 1; }
+.grafica text { fill: var(--gris); font-size: 10px; }
+.grafica polyline { fill: none; stroke: var(--naranja); stroke-width: 2.5; stroke-linejoin: round; }
+.grafica circle { fill: var(--naranja); }
