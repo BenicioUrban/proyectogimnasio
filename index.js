@@ -2,7 +2,7 @@
 //  MI ENTRENO - app.js
 //  Todo el código de la app está en este archivo. El orden es:
 //   1) configuración de Firebase   2) variables   3) cargar datos
-//   4) acciones (lo que hacen los botones)   5) dibujar la pantalla
+//   4) acciones (lo que hacen los botones)   5) dibujar la pantalla   6) gráfica de progreso
 // =====================================================================
 
 
@@ -36,6 +36,7 @@ const db = firebase.database();   // "db" es nuestra base de datos
 let entrenoActual = null;  // el entrenamiento que estoy haciendo (null = ninguno)
 let historial = [];        // los entrenamientos ya terminados
 let cargado = false;       // se pone en true cuando ya hablamos con Firebase
+let ejercicioGrafica = "";  // el ejercicio que elegí para ver en la gráfica
 
 
 // ---------- 3) CARGAR DATOS AL ABRIR LA PÁGINA ----------
@@ -210,6 +211,7 @@ function htmlInicio() {
   html += `<button class="grande" onclick="iniciarEntreno()" ${cargado ? "" : "disabled"}>
              ${cargado ? "Iniciar entrenamiento" : "Conectando…"}
            </button>`;
+  html += htmlGrafica();   // la gráfica de progreso (está más abajo, en la parte 6)
   html += `<h2>Historial (${historial.length})</h2>`;
 
   if (historial.length === 0) {
@@ -279,5 +281,137 @@ function htmlEntrenoActual() {
 
   html += `<button class="grande verde" onclick="terminarEntreno()">Terminar entrenamiento</button>`;
   html += `<button class="peligro ancho" onclick="descartarEntreno()">Descartar</button>`;
+  return html;
+}
+
+
+// ---------- 6) GRÁFICA DE PROGRESO ----------
+// Muestra, para el ejercicio que elijas, cómo evolucionó tu mejor serie
+// en cada entrenamiento. La gráfica es un dibujo SVG armado a mano:
+// no usamos ninguna librería.
+
+// Se llama cuando elijo otro ejercicio en el menú desplegable.
+function cambiarEjercicio(nombre) {
+  ejercicioGrafica = nombre;
+  dibujar();
+}
+
+// Lista de todos los ejercicios que hiciste alguna vez (sin repetir, ordenados).
+function listaEjercicios() {
+  const nombres = [];
+  historial.forEach(function (entreno) {
+    entreno.ejercicios.forEach(function (ej) {
+      if (nombres.indexOf(ej.nombre) === -1) nombres.push(ej.nombre);
+    });
+  });
+  nombres.sort();
+  return nombres;
+}
+
+// Para un ejercicio devuelve un "punto" por entrenamiento:
+// la fecha, el kg más alto y las reps más altas de ese día.
+function puntosDe(nombre) {
+  const puntos = [];
+  // El historial está del más nuevo al más viejo: lo recorremos al revés.
+  for (let i = historial.length - 1; i >= 0; i--) {
+    const entreno = historial[i];
+    for (let k = 0; k < entreno.ejercicios.length; k++) {
+      const ej = entreno.ejercicios[k];
+      if (ej.nombre !== nombre) continue;
+      let maxKg = 0;
+      let maxReps = 0;
+      ej.series.forEach(function (s) {
+        maxKg = Math.max(maxKg, Number(s.kg) || 0);
+        maxReps = Math.max(maxReps, Number(s.reps) || 0);
+      });
+      puntos.push({ fecha: entreno.fin, kg: maxKg, reps: maxReps });
+    }
+  }
+  return puntos;
+}
+
+function fechaCorta(milisegundos) {
+  return new Date(milisegundos).toLocaleDateString("es-AR", { day: "numeric", month: "short" });
+}
+
+function htmlGrafica() {
+  const nombres = listaEjercicios();
+  if (nombres.length === 0) return "";   // sin historial no hay nada que graficar
+  if (nombres.indexOf(ejercicioGrafica) === -1) ejercicioGrafica = nombres[0];
+
+  // Menú desplegable para elegir el ejercicio
+  let html = `<h2>Progreso</h2><div class="tarjeta">`;
+  html += `<select onchange="cambiarEjercicio(this.value)">`;
+  for (let i = 0; i < nombres.length; i++) {
+    const elegido = nombres[i] === ejercicioGrafica ? "selected" : "";
+    html += `<option value="${limpiar(nombres[i])}" ${elegido}>${limpiar(nombres[i])}</option>`;
+  }
+  html += `</select>`;
+
+  const puntos = puntosDe(ejercicioGrafica);
+  if (puntos.length < 2) {
+    html += `<p class="gris">Hacen falta al menos 2 entrenamientos con este ejercicio.</p></div>`;
+    return html;
+  }
+
+  // Si el ejercicio no usa peso (ej: dominadas) graficamos las repeticiones.
+  const usaPeso = puntos.some(function (p) { return p.kg > 0; });
+  const unidad = usaPeso ? "kg" : "reps";
+  const valores = puntos.map(function (p) { return usaPeso ? p.kg : p.reps; });
+
+  // Medidas del dibujo (en "unidades SVG", después se estira al ancho de la tarjeta)
+  const ancho = 360, alto = 180, izq = 36, der = 12, arriba = 12, abajo = 26;
+
+  // Rango de valores que vamos a mostrar, con un poco de aire arriba y abajo
+  const minimo = Math.min(...valores);
+  const maximo = Math.max(...valores);
+  const aire = (maximo - minimo) * 0.15 || 1;
+  const y0 = minimo - aire;
+  const y1 = maximo + aire;
+  const t0 = puntos[0].fecha;
+  const t1 = puntos[puntos.length - 1].fecha;
+
+  // Convierten una fecha / un valor en una posición dentro del dibujo
+  function posX(fecha) { return izq + (fecha - t0) / (t1 - t0) * (ancho - izq - der); }
+  function posY(valor) { return arriba + (y1 - valor) / (y1 - y0) * (alto - arriba - abajo); }
+
+  let svg = `<svg class="grafica" viewBox="0 0 ${ancho} ${alto}">`;
+
+  // Líneas horizontales de fondo con su número
+  for (let i = 0; i <= 3; i++) {
+    const valor = y0 + (y1 - y0) * i / 3;
+    const y = posY(valor);
+    svg += `<line x1="${izq}" y1="${y}" x2="${ancho - der}" y2="${y}"/>`;
+    svg += `<text x="${izq - 6}" y="${y + 3}" text-anchor="end">${Math.round(valor)}</text>`;
+  }
+
+  // La línea que une los puntos
+  let linea = "";
+  puntos.forEach(function (p, i) {
+    linea += posX(p.fecha) + "," + posY(valores[i]) + " ";
+  });
+  svg += `<polyline points="${linea}"/>`;
+
+  // Un círculo en cada entrenamiento
+  puntos.forEach(function (p, i) {
+    svg += `<circle cx="${posX(p.fecha)}" cy="${posY(valores[i])}" r="3.5"/>`;
+  });
+
+  // Fecha del primer y del último entrenamiento
+  svg += `<text x="${izq}" y="${alto - 6}">${fechaCorta(t0)}</text>`;
+  svg += `<text x="${ancho - der}" y="${alto - 6}" text-anchor="end">${fechaCorta(t1)}</text>`;
+  svg += `</svg>`;
+
+  // Resumen en texto debajo de la gráfica
+  const primero = valores[0];
+  const ultimo = valores[valores.length - 1];
+  const mejor = Math.max(...valores);
+  const dif = Math.round((ultimo - primero) * 10) / 10;
+
+  html += `<p class="gris">${usaPeso ? "Peso máximo" : "Repeticiones máximas"} de cada entrenamiento</p>`;
+  html += svg;
+  html += `<p class="gris">Primero: ${primero} ${unidad} → Último: ${ultimo} ${unidad} (${dif >= 0 ? "+" : ""}${dif} ${unidad})<br>
+           Mejor marca: ${mejor} ${unidad}</p>`;
+  html += `</div>`;
   return html;
 }
