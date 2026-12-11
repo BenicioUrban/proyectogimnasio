@@ -66,8 +66,8 @@ input.nombre { text-align: left; font-weight: bold; margin-bottom: 12px; }
 /* Título de cada ejercicio: nombre a la izquierda, ✕ a la derecha */
 .titulo { display: flex; justify-content: space-between; align-items: center; }
 
-/* Una serie: [número] [kg] [reps] [✓] */
-.serie { display: grid; grid-template-columns: 28px 1fr 1fr 46px; gap: 8px; align-items: center; margin-top: 8px; }
+/* Una serie: [número] [kg] [reps] [RIR] [✓] */
+.serie { display: grid; grid-template-columns: 28px 1fr 1fr 1fr 46px; gap: 8px; align-items: center; margin-top: 8px; }
 .serie span { text-align: center; color: var(--gris); }
 .serie button { height: 44px; padding: 0; }
 .serie.hecha input { opacity: 0.5; }
